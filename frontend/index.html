@@ -5,71 +5,63 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
-  <title>Private Clipboard</title>
-  <link rel="stylesheet" href="./styles.css">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' wss://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+  <meta name="theme-color" content="#f7f8fa">
+  <title>Live Note — Private shared page</title>
+  <link rel="stylesheet" href="./app.css">
   <script src="./config.js"></script>
-  <script defer src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main class="shell">
+  <main class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">⌘</span><div><h1>Private Clipboard</h1><p>Encrypted sharing between your computers</p></div></div>
-      <span class="security-pill"><span class="dot"></span> Client-side encrypted</span>
+      <a class="brand" href="./" aria-label="Live Note home">
+        <span class="brand-icon">N</span>
+        <span><strong>Live Note</strong><small>One page. Two computers. Live sync.</small></span>
+      </a>
+      <div class="top-actions">
+        <span id="connection-status" class="status"><i></i><span>Starting…</span></span>
+        <button id="copy-link" class="button primary" type="button">Copy page link</button>
+      </div>
     </header>
 
-    <section id="welcome" class="panel welcome-panel">
-      <div class="eyebrow">NO ACCOUNT REQUIRED</div>
-      <h2>Your private room</h2>
-      <p class="lead">Create a private room, then open its invite link on your other computer. Text, code, screenshots and files are encrypted in your browser before they are uploaded.</p>
-      <ul class="feature-list">
-        <li><span>✓</span> Text and long code snippets</li>
-        <li><span>✓</span> Paste screenshots with Ctrl + V</li>
-        <li><span>✓</span> Upload and download files</li>
-        <li><span>✓</span> Automatic expiry after 24 hours</li>
-      </ul>
-      <button id="create-room" class="primary-button">Create private room</button>
-      <p id="welcome-error" class="error" role="alert"></p>
-      <p class="small-note">Your invite link is the key. Anyone who gets the complete link can access the room. Keep it private.</p>
-    </section>
-
-    <section id="room" class="hidden">
-      <div class="room-heading">
-        <div><div class="eyebrow">PRIVATE ROOM</div><h2>Shared clipboard</h2><p id="room-status" class="muted">Connecting…</p></div>
-        <div class="room-actions">
-          <button id="copy-link" class="secondary-button">Copy invite link</button>
-          <button id="lock-room" class="quiet-button" title="Lock this browser and remove the key from this page">Lock</button>
-        </div>
+    <section class="intro">
+      <div>
+        <h1>Your shared page</h1>
+        <p>Type, paste text, or paste a screenshot. It appears on your other computer automatically.</p>
       </div>
-
-      <div class="notice"><strong>Private link:</strong> anyone with the full invite link can read, add and delete room items. The encryption key stays in the URL fragment and is not sent in API requests. Do not share it publicly.</div>
-
-      <section class="panel composer">
-        <label for="text-input">Text or source code</label>
-        <textarea id="text-input" rows="7" maxlength="2000000" spellcheck="false" placeholder="Paste or type anything here…"></textarea>
-        <div class="composer-footer"><span class="muted">Long text and code are supported.</span><button id="send-text" class="primary-button">Share text</button></div>
-      </section>
-
-      <section id="drop-zone" class="drop-zone" tabindex="0" aria-label="Drop files here or choose files">
-        <div class="upload-icon" aria-hidden="true">↑</div>
-        <div><strong>Drop files or screenshots here</strong><p>Or choose files · You can also paste a screenshot with Ctrl + V</p></div>
-        <label class="secondary-button file-label" for="file-input">Choose files</label>
-        <input id="file-input" type="file" multiple hidden>
-      </section>
-      <p id="upload-status" class="muted upload-status" aria-live="polite"></p>
-
-      <section class="items-section">
-        <div class="items-heading"><div><h3>Shared items</h3><p class="muted">Updates automatically while this page is open.</p></div><button id="refresh-items" class="quiet-button">Refresh</button></div>
-        <div id="items-list" class="items-list"><div class="empty-state">No shared items yet.</div></div>
-      </section>
-      <div class="bottom-actions"><button id="delete-room" class="danger-button">Delete entire room and its items</button><span class="small-note">Items expire 24 hours after upload. Cleanup runs periodically.</span></div>
-      <p id="room-error" class="error" role="alert"></p>
+      <div class="hint">No account · No file picker · No manual upload</div>
     </section>
 
-    <footer><span>Private Clipboard · Open-source starter</span><a href="./SECURITY.html" target="_blank" rel="noopener noreferrer">Security notes</a></footer>
+    <section class="editor-card" aria-label="Shared note">
+      <div id="toolbar" class="toolbar">
+        <span class="ql-formats">
+          <button class="ql-bold" aria-label="Bold"></button>
+          <button class="ql-italic" aria-label="Italic"></button>
+          <button class="ql-underline" aria-label="Underline"></button>
+        </span>
+        <span class="ql-formats">
+          <button class="ql-code-block" aria-label="Code block"></button>
+          <button class="ql-blockquote" aria-label="Quote"></button>
+        </span>
+        <span class="ql-formats">
+          <button class="ql-list" value="bullet" aria-label="Bulleted list"></button>
+          <button class="ql-list" value="ordered" aria-label="Numbered list"></button>
+          <button class="ql-clean" aria-label="Clear formatting"></button>
+        </span>
+      </div>
+      <div id="editor" class="editor" aria-label="Shared editable note"></div>
+      <div class="editor-footer">
+        <span id="editor-hint">Anything you type or paste is shared live.</span>
+        <span id="sync-detail">Waiting for connection…</span>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Text and pasted images are encrypted in your browser before syncing.</span>
+      <span>Room clears after 24 hours without activity.</span>
+    </footer>
+    <p id="message" class="message" role="status" aria-live="polite"></p>
   </main>
-  <dialog id="confirm-dialog" class="confirm-dialog">
-    <form method="dialog"><h3 id="confirm-title">Confirm action</h3><p id="confirm-message"></p><div class="dialog-actions"><button value="cancel" class="secondary-button">Cancel</button><button id="confirm-yes" value="confirm" class="danger-button">Confirm</button></div></form>
-  </dialog>
 </body>
 </html>

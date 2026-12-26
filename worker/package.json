@@ -1,11 +1,13 @@
 {
-  "name": "private-clipboard-api",
+  "name": "live-shared-note-worker",
   "private": true,
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "test": "node test/smoke.mjs",
-    "migrate:remote": "wrangler d1 migrations apply DB --remote"
+    "test": "node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
   }
 }

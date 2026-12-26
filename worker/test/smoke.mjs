@@ -1,18 +1,15 @@
-import worker from '../src/index.js';
-import { webcrypto } from 'node:crypto';
-globalThis.crypto ??= webcrypto;
-const rooms = new Map(); const items = new Map(); const blobs = new Map();
-const db = { prepare(sql) { let args=[]; return { bind(...a){args=a;return this;}, async first(){ if(sql.includes('SELECT token_hash, expires_at FROM rooms')) return rooms.get(args[0]) || null; if(sql.includes('SELECT COUNT(*) AS count')) { const a=[...items.values()].filter(x=>x.room_id===args[0]&&x.expires_at>args[1]); return {count:a.length,total:a.reduce((s,x)=>s+x.byte_size,0)}; } if(sql.includes('SELECT item_id, expires_at FROM items')) return items.get(args[1]) || null; return null; }, async all(){ if(sql.includes('SELECT item_id, meta_iv')) return {results:[...items.values()].filter(x=>x.room_id===args[0]&&x.expires_at>args[1]).map(x=>({...x}))}; if(sql.includes('SELECT item_id FROM items')) return {results:[...items.values()].filter(x=>x.room_id===args[0]).map(x=>({item_id:x.item_id}))}; return {results:[]}; }, async run(){ if(sql.startsWith('INSERT INTO rooms')) { if(rooms.has(args[0])) throw new Error('duplicate'); rooms.set(args[0],{room_id:args[0],token_hash:args[1],created_at:args[2],expires_at:args[3]}); } else if(sql.startsWith('INSERT INTO items')) { items.set(args[0],{item_id:args[0],room_id:args[1],meta_iv:args[2],meta_cipher:args[3],data_iv:args[4],byte_size:args[5],created_at:args[6],expires_at:args[7]}); } else if(sql.startsWith('UPDATE rooms')) { const r=rooms.get(args[1]); if(r) r.expires_at=args[0]; } else if(sql.startsWith('DELETE FROM items')) { items.delete(args[1]); } else if(sql.startsWith('DELETE FROM rooms')) { rooms.delete(args[0]); for(const [k,v] of items) if(v.room_id===args[0]) items.delete(k); } return {success:true}; } }; } };
-const env={DB:db,BLOBS:{async put(k,v){blobs.set(k,new Uint8Array(v));},async get(k){const b=blobs.get(k);return b?{size:b.length,body:new Blob([b]).stream()}:null;},async delete(k){if(Array.isArray(k))k.forEach(x=>blobs.delete(x));else blobs.delete(k);}},APP_ORIGIN:'https://test.github.io'};
-const origin=env.APP_ORIGIN;
-const roomId='A'.repeat(22), itemId='B'.repeat(22), token=Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('base64url');
-const tokenHash=Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
-async function call(path,method='GET',headers={},body){return worker.fetch(new Request('https://api.test'+path,{method,headers:{Origin:origin,...headers},body}),env);}
-let r=await call('/api/rooms','POST',{'Content-Type':'application/json'},JSON.stringify({roomId,tokenHash})); if(r.status!==201) throw new Error('create '+r.status+' '+await r.text());
-const auth={'Authorization':`Bearer ${token}`};
-r=await call(`/api/rooms/${roomId}/items`,'POST',{...auth,'X-Item-Id':itemId,'X-Meta-Iv':'A'.repeat(16),'X-Meta-Cipher':'A'.repeat(40),'X-Data-Iv':'B'.repeat(16),'Content-Type':'application/octet-stream'},new Uint8Array(32)); if(r.status!==201) throw new Error('upload '+r.status+' '+await r.text());
-r=await call(`/api/rooms/${roomId}/items`,'GET',auth); const listed=await r.json(); if(listed.items.length!==1) throw new Error('list failed');
-r=await call(`/api/rooms/${roomId}/items/${itemId}`,'GET',auth); const downloaded=new Uint8Array(await r.arrayBuffer()); if(downloaded.length!==32) throw new Error('download failed');
-r=await call(`/api/rooms/${roomId}/items/${itemId}`,'DELETE',auth); if(r.status!==200) throw new Error('delete item failed');
-r=await call(`/api/rooms/${roomId}`,'DELETE',auth); if(r.status!==200) throw new Error('delete room failed');
-console.log('PASS: create room, authenticated upload, list, download, delete item, delete room');
+import assert from 'node:assert/strict';
+import worker, { LiveRoom } from '../src/index.js';
+
+const health = await worker.fetch(new Request('https://example.workers.dev/api/health', {
+  headers: { Origin: 'https://pratikmondal6.github.io' }
+}), { APP_ORIGIN: 'https://pratikmondal6.github.io' });
+assert.equal(health.status, 200);
+assert.deepEqual(await health.json(), { ok: true, service: 'live-shared-note' });
+
+const forbidden = await worker.fetch(new Request('https://example.workers.dev/api/health', {
+  headers: { Origin: 'https://attacker.example' }
+}), { APP_ORIGIN: 'https://pratikmondal6.github.io' });
+assert.equal(forbidden.status, 403);
+assert.equal(typeof LiveRoom, 'function');
+console.log('PASS: health endpoint, origin restriction, Durable Object export');

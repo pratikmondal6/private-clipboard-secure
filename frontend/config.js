@@ -1,5 +1,4 @@
-// Set this to your deployed Cloudflare Worker API URL, including /api.
-// Example: https://private-clipboard-api.YOUR_ACCOUNT.workers.dev/api
+// Public endpoint only. No secret belongs in this file.
 window.APP_CONFIG = {
-  API_BASE: "https://REPLACE-WITH-YOUR-WORKER.workers.dev/api"
+  WS_BASE: "wss://private-clipboard-api.quick-clipboard.workers.dev"
 };
