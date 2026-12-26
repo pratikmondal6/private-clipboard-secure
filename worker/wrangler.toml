@@ -1,10 +1,11 @@
+
 name = "private-clipboard-api"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 [vars]
-# Set this to the ORIGIN only, without a path. Example: https://YOURNAME.github.io
-APP_ORIGIN = "https://REPLACE-WITH-YOUR-GITHUB-ORIGIN"
+# GitHub Pages origin (without repository path)
+APP_ORIGIN = "https://pratikmondal6.github.io"
 MAX_ITEM_BYTES = "20971520"
 MAX_ROOM_BYTES = "104857600"
 MAX_ROOM_ITEMS = "500"
@@ -13,12 +14,12 @@ ITEM_TTL_HOURS = "24"
 [[d1_databases]]
 binding = "DB"
 database_name = "private-clipboard"
-database_id = "REPLACE-WITH-D1-DATABASE-ID"
+database_id = "77f43874-1356-44a0-87b3-d8cfe55d1b89"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "BLOBS"
-bucket_name = "private-clipboard-blobs"
+bucket_name = "private-clipboard-files"
 
 [triggers]
 crons = ["*/15 * * * *"]
