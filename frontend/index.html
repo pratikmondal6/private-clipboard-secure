@@ -22,6 +22,9 @@
       <div class="top-actions">
         <span id="connection-status" class="status"><i></i><span>Starting…</span></span>
         <button id="copy-link" class="button primary" type="button">Copy page link</button>
+        <button id="clear-content" class="button secondary" type="button" disabled>Clear content</button>
+        <button id="delete-page" class="button danger" type="button" disabled>Delete page</button>
+        <button id="new-page" class="button primary" type="button" hidden>New page</button>
       </div>
     </header>
 
@@ -31,6 +34,24 @@
         <p>Type, paste text, or paste a screenshot. It appears on your other computer automatically.</p>
       </div>
       <div class="hint">No account · No file picker · No manual upload</div>
+    </section>
+
+    <section class="usage-card" aria-label="Shared page storage usage">
+      <div class="usage-top">
+        <div class="usage-title">
+          <strong>Shared page storage</strong>
+          <small>Encrypted updates stored for this page</small>
+        </div>
+        <strong id="usage-value" class="usage-value">Checking…</strong>
+      </div>
+      <div class="usage-track" role="progressbar" aria-label="Shared page storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="usage-bar" class="usage-bar"></div>
+      </div>
+      <div class="usage-bottom">
+        <span id="usage-warning" role="status" aria-live="polite">Waiting for usage data…</span>
+        <span id="usage-limit">20 MB page limit</span>
+      </div>
+      <p class="usage-footnote">This meter covers this page only. It does not measure total Cloudflare account usage or guarantee advance warnings for account-wide free-plan limits.</p>
     </section>
 
     <section class="editor-card" aria-label="Shared note">
@@ -59,7 +80,7 @@
 
     <footer class="footer">
       <span>Text and pasted images are encrypted in your browser before syncing.</span>
-      <span>Room clears after 24 hours without activity.</span>
+      <span>Room clears after 72 hours without activity.</span>
     </footer>
     <p id="message" class="message" role="status" aria-live="polite"></p>
   </main>

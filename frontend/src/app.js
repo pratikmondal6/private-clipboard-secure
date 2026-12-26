@@ -26,13 +26,23 @@ class SharedImageBlot extends BlockEmbed {
     image.alt = 'Shared screenshot';
     image.loading = 'lazy';
 
+    const actions = document.createElement('div');
+    actions.className = 'shared-image-actions';
+
     const download = document.createElement('button');
     download.type = 'button';
     download.className = 'shared-image-download';
     download.textContent = 'Download image';
     download.setAttribute('aria-label', 'Download shared image');
 
-    node.append(image, download);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'shared-image-delete';
+    remove.textContent = 'Delete image';
+    remove.setAttribute('aria-label', 'Delete shared image');
+
+    actions.append(download, remove);
+    node.append(image, actions);
     return node;
   }
 
@@ -76,6 +86,49 @@ function setStatus(text, connected = false) {
   $('connection-status').querySelector('span').textContent = text;
   $('sync-detail').textContent = connected ? 'Changes are syncing live' : 'Reconnecting…';
 }
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / (1024 ** index);
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+function renderUsage(usedBytes, limitBytes) {
+  const used = Math.max(0, Number(usedBytes) || 0);
+  const limit = Math.max(1, Number(limitBytes) || MAX_ROOM_BYTES);
+  const percent = Math.min(100, (used / limit) * 100);
+  const rounded = Math.round(percent);
+  const track = $('usage-bar')?.parentElement;
+  const bar = $('usage-bar');
+  const value = $('usage-value');
+  const warning = $('usage-warning');
+  const limitLabel = $('usage-limit');
+  if (!bar || !value || !warning || !track || !limitLabel) return;
+
+  value.textContent = `${formatBytes(used)} / ${formatBytes(limit)}`;
+  bar.style.width = `${percent}%`;
+  track.setAttribute('aria-valuenow', String(rounded));
+  track.setAttribute('aria-valuetext', `${formatBytes(used)} of ${formatBytes(limit)} used`);
+  limitLabel.textContent = `${formatBytes(Math.max(0, limit - used))} remaining`;
+
+  const card = bar.closest('.usage-card');
+  card.classList.remove('usage-warning', 'usage-high', 'usage-critical');
+  if (percent >= 100) {
+    card.classList.add('usage-critical');
+    warning.textContent = 'Page limit reached. Clear the page or create a new page before adding more.';
+  } else if (percent >= 95) {
+    card.classList.add('usage-critical');
+    warning.textContent = 'Critical: less than 5% of this page’s storage remains.';
+  } else if (percent >= 85) {
+    card.classList.add('usage-high');
+    warning.textContent = 'Strong warning: this page has used at least 85% of its storage.';
+  } else if (percent >= 70) {
+    card.classList.add('usage-warning');
+    warning.textContent = 'Warning: this page has used at least 70% of its storage.';
+  } else {
+    warning.textContent = 'Page storage is within its limit.';
+  }
+}
 function readRoomFromHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const room = params.get('r');
@@ -105,14 +158,44 @@ async function decryptUpdate(key, packet) {
   );
   return new Uint8Array(plain);
 }
+async function createRoomCapability(keyText, room) {
+  // Derive an independent administrative capability; do not reuse the AES key.
+  const material = await crypto.subtle.importKey(
+    'raw',
+    b64UrlToBytes(keyText),
+    'HKDF',
+    false,
+    ['deriveKey']
+  );
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new TextEncoder().encode(room),
+      info: new TextEncoder().encode('live-note-admin-v1')
+    },
+    material,
+    { name: 'HMAC', hash: 'SHA-256', length: 256 },
+    false,
+    ['sign']
+  );
+  const signature = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`room-control:${room}`)
+  );
+  return bytesToB64Url(new Uint8Array(signature));
+}
 
 class LiveProvider {
-  constructor(doc, room, key, onState) {
+  constructor(doc, room, key, onState, onCleared) {
     this.doc = doc;
     this.room = room;
     this.keyText = key;
     this.onState = onState;
+    this.onCleared = onCleared;
     this.keyPromise = importRoomKey(key);
+    this.capabilityPromise = createRoomCapability(key, room);
     this.socket = null;
     this.ready = false;
     this.closed = false;
@@ -120,8 +203,10 @@ class LiveProvider {
     this.reconnectTimer = null;
     this.pending = [];
     this.unacked = new Map();
+    this.adminRequests = new Map();
     this.flushTimer = null;
     this.messageChain = Promise.resolve();
+    this.generation = null;
     this.onDocUpdate = (update, origin) => {
       if (origin === this) return;
       this.pending.push(update);
@@ -142,7 +227,18 @@ class LiveProvider {
     this.onState('Connecting…', false);
     const socket = new WebSocket(`${base}/ws/${this.room}`);
     this.socket = socket;
-    socket.onopen = () => { this.retry = RECONNECT_MIN_MS; };
+    socket.onopen = async () => {
+      this.retry = RECONNECT_MIN_MS;
+      try {
+        const token = await this.capabilityPromise;
+        if (socket.readyState === WebSocket.OPEN && this.socket === socket) {
+          socket.send(JSON.stringify({ t: 'auth', token }));
+        }
+      } catch (error) {
+        setMessage(error.message || 'Could not authenticate this page.', 'error');
+        socket.close();
+      }
+    };
     socket.onmessage = (event) => {
       this.messageChain = this.messageChain.then(() => this.handleMessage(event.data)).catch((error) => {
         console.error('Live note message error', error);
@@ -161,9 +257,24 @@ class LiveProvider {
     };
   }
 
+  clearLocalDocument() {
+    const sharedText = this.doc.getText('shared-note');
+    this.pending.length = 0;
+    this.unacked.clear();
+    clearTimeout(this.flushTimer);
+    if (sharedText.length) {
+      this.doc.transact(() => sharedText.delete(0, sharedText.length), this);
+    }
+    this.onCleared?.();
+  }
+
   async handleMessage(raw) {
     let message;
     try { message = JSON.parse(raw); } catch { return; }
+    if (message.t === 'usage') {
+      renderUsage(message.bytesUsed, message.limitBytes);
+      return;
+    }
     if (message.t === 'u') {
       const key = await this.keyPromise;
       const update = await decryptUpdate(key, message);
@@ -171,10 +282,59 @@ class LiveProvider {
       return;
     }
     if (message.t === 'ready') {
+      if (this.generation !== null && Number(message.generation) !== this.generation) {
+        this.clearLocalDocument();
+        setMessage('This page was cleared on another computer.', 'success');
+      }
+      this.generation = Number(message.generation) || 0;
+      this.ready = false;
+      return;
+    }
+    if (message.t === 'synced') {
       this.ready = true;
       this.onState('Connected', true);
       for (const packet of this.unacked.values()) this.sendPacket(packet);
       if (this.pending.length) await this.flush();
+      return;
+    }
+    if (message.t === 'clear') {
+      renderUsage(0, MAX_ROOM_BYTES);
+      this.clearLocalDocument();
+      this.generation = Number(message.generation) || 0;
+      setMessage('All text and images were cleared on every connected computer.', 'success');
+      return;
+    }
+    if (message.t === 'admin-ack') {
+      const pending = this.adminRequests.get(message.id);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.adminRequests.delete(message.id);
+        pending.resolve(message.action);
+      }
+      return;
+    }
+    if (message.t === 'deleted') {
+      renderUsage(0, MAX_ROOM_BYTES);
+      this.clearLocalDocument();
+      this.closed = true;
+      this.ready = false;
+      clearTimeout(this.reconnectTimer);
+      clearTimeout(this.flushTimer);
+      this.pending.length = 0;
+      this.unacked.clear();
+      this.onState('Page deleted', false);
+      $('new-page').hidden = false;
+      setMessage('This shared page and its stored data have been deleted. Create a new page to continue.', 'success');
+      return;
+    }
+    if (message.t === 'expired') {
+      renderUsage(0, MAX_ROOM_BYTES);
+      this.clearLocalDocument();
+      this.closed = true;
+      this.ready = false;
+      this.onState('Page expired', false);
+      $('new-page').hidden = false;
+      setMessage('This page expired after 72 hours without activity. Create a new page to continue.', 'error');
       return;
     }
     if (message.t === 'ack') {
@@ -187,9 +347,47 @@ class LiveProvider {
       return;
     }
     if (message.t === 'error') {
+      if (message.id && this.adminRequests.has(message.id)) {
+        const pending = this.adminRequests.get(message.id);
+        clearTimeout(pending.timer);
+        this.adminRequests.delete(message.id);
+        pending.reject(new Error(message.message || 'Page action failed.'));
+      }
+      if (message.fatal) {
+        this.closed = true;
+        this.ready = false;
+        clearTimeout(this.reconnectTimer);
+        $('new-page').hidden = false;
+      }
       this.onState(message.message || 'Room error', false);
       setMessage(message.message || 'The shared page reported an error.', 'error');
     }
+  }
+
+  async admin(action) {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
+      throw new Error('Wait until the page is connected before using this action.');
+    }
+    // Drop edits not yet sent. Frames already sent are ordered before this
+    // command and will be removed by clear/delete on the server.
+    this.pending.length = 0;
+    clearTimeout(this.flushTimer);
+    const token = await this.capabilityPromise;
+    const id = randomId();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.adminRequests.delete(id);
+        reject(new Error('The server did not confirm the action. Check the connection and try again.'));
+      }, 10000);
+      this.adminRequests.set(id, { resolve, reject, timer });
+      try {
+        this.socket.send(JSON.stringify({ t: 'admin', id, action, token }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.adminRequests.delete(id);
+        reject(error);
+      }
+    });
   }
 
   async flush() {
@@ -223,6 +421,11 @@ class LiveProvider {
     this.doc.off('update', this.onDocUpdate);
     clearTimeout(this.flushTimer);
     clearTimeout(this.reconnectTimer);
+    for (const pending of this.adminRequests.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('Page closed.'));
+    }
+    this.adminRequests.clear();
     this.socket?.close(1000, 'Page closed');
   }
 }
@@ -259,6 +462,7 @@ async function start() {
     setMessage('New shared page created. Copy its link and open it on your other computer.', 'success');
   }
 
+  renderUsage(0, MAX_ROOM_BYTES);
   const doc = new Y.Doc();
   const quill = new Quill('#editor', {
     theme: 'snow',
@@ -273,8 +477,10 @@ async function start() {
   const provider = new LiveProvider(doc, roomInfo.room, roomInfo.key, (text, connected) => {
     setStatus(text, connected);
     quill.enable(connected);
+    $('clear-content').disabled = !connected;
+    $('delete-page').disabled = !connected;
     if (connected) setMessage('', '');
-  });
+  }, () => quill.getModule('history').clear());
   quill.enable(false);
 
   const pasteImage = async (file) => {
@@ -309,15 +515,30 @@ async function start() {
     pasteImage(image);
   });
 
-  // Delegate clicks so the download control keeps working for images that
-  // arrive later from another browser through the shared Yjs document.
+  // Delegate image actions so they continue working for embeds received later
+  // from another browser through the shared Yjs document.
   quill.root.addEventListener('click', (event) => {
-    const button = event.target.closest('.shared-image-download');
-    if (!button) return;
+    const downloadButton = event.target.closest('.shared-image-download');
+    const deleteButton = event.target.closest('.shared-image-delete');
+    if (!downloadButton && !deleteButton) return;
     event.preventDefault();
     event.stopPropagation();
 
-    const image = button.closest('.shared-image')?.querySelector('img');
+    const figure = event.target.closest('.shared-image');
+    if (deleteButton) {
+      if (!window.confirm('Delete this screenshot from the shared page on both computers?')) return;
+      const blot = figure ? Quill.find(figure) : null;
+      if (!blot) {
+        setMessage('Could not locate this image in the shared note.', 'error');
+        return;
+      }
+      const index = quill.getIndex(blot);
+      quill.deleteText(index, 1, 'user');
+      setMessage('Image deleted from the shared page.', 'success');
+      return;
+    }
+
+    const image = figure?.querySelector('img');
     const src = image?.getAttribute('src') || '';
     if (!src.startsWith('data:image/')) {
       setMessage('This shared image cannot be downloaded.', 'error');
@@ -347,6 +568,31 @@ async function start() {
     } catch {
       setMessage('Could not access clipboard. Copy the full browser address manually.', 'error');
     }
+  });
+
+  $('clear-content').addEventListener('click', async () => {
+    if (!window.confirm('Clear ALL text and images from this shared page on every computer? This also deletes the stored encrypted update history. This cannot be undone.')) return;
+    try {
+      await provider.admin('clear');
+      setMessage('Clear request confirmed. All connected computers will be emptied.', 'success');
+    } catch (error) {
+      setMessage(error.message || 'Could not clear the shared page.', 'error');
+    }
+  });
+
+  $('delete-page').addEventListener('click', async () => {
+    if (!window.confirm('Permanently delete this shared page and all its stored data? The invite link will stop working on every computer. This cannot be undone.')) return;
+    try {
+      await provider.admin('delete');
+      setMessage('Page deletion confirmed.', 'success');
+    } catch (error) {
+      setMessage(error.message || 'Could not delete the shared page.', 'error');
+    }
+  });
+
+  $('new-page').addEventListener('click', () => {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    location.reload();
   });
 
   window.addEventListener('beforeunload', () => {
